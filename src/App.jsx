@@ -10,6 +10,13 @@ function dateParam(offset) {
   return base.toISOString().slice(0, 10).replaceAll('-', '')
 }
 
+function pillLabel(offset) {
+  if (offset === 0) return 'Hari Ini'
+  if (offset === -1) return 'Kemarin'
+  if (offset === 1) return 'Besok'
+  return new Date(Date.now() + offset * 86400000).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' })
+}
+
 function Crest({ team, size = 26 }) {
   if (team.badge) return <img className="crest-img" src={team.badge} alt="" width={size} height={size} loading="lazy" />
   return (
@@ -19,41 +26,185 @@ function Crest({ team, size = 26 }) {
   )
 }
 
-function StatusCell({ match }) {
+function LeagueMark({ league, matches, size = 34 }) {
+  const logo = matches.find((m) => m.leagueLogo)?.leagueLogo
+  if (logo) return <img className="league-logo" src={logo} alt="" width={size} height={size} loading="lazy" />
+  return <span className="league-flag" style={{ fontSize: size * 0.72 }}>{league.flag}</span>
+}
+
+function StatusBlock({ match }) {
   if (match.status === 'in') {
     return (
-      <span className="status live">
-        <span className="live-dot" />
-        {match.statusName === 'STATUS_HALFTIME' ? 'HT' : match.clock || 'Live'}
+      <span className="status-block live">
+        <strong>{match.statusName === 'STATUS_HALFTIME' ? 'HT' : match.clock || 'LIVE'}</strong>
+        <small>LIVE</small>
       </span>
     )
   }
-  if (match.status === 'post') return <span className="status ft">FT</span>
-  return <span className="status ns">{match.kickoffWib}</span>
+  if (match.status === 'post') {
+    return (
+      <span className="status-block ft">
+        <strong>FT</strong>
+        <small>Selesai</small>
+      </span>
+    )
+  }
+  return (
+    <span className="status-block ns">
+      <strong>{match.kickoffWib}</strong>
+      <small>WIB</small>
+    </span>
+  )
 }
 
-function MatchRow({ match, onOpen }) {
-  const homeWin = match.homeGoals !== null && match.homeGoals > match.awayGoals
-  const awayWin = match.awayGoals !== null && match.awayGoals > match.homeGoals
+function MatchCard({ match, onOpen }) {
+  const started = match.status !== 'pre'
+  const homeWin = started && match.homeGoals > match.awayGoals
+  const awayWin = started && match.awayGoals > match.homeGoals
   return (
-    <button className="match-row" onClick={() => onOpen(match)}>
-      <StatusCell match={match} />
-      <span className="teams">
-        <span className={homeWin ? 'team winner' : 'team'}>
-          <Crest team={match.home} />
-          {match.home.name}
-        </span>
-        <span className={awayWin ? 'team winner' : 'team'}>
-          <Crest team={match.away} />
-          {match.away.name}
-        </span>
+    <button className={`match-card ${match.status === 'in' ? 'is-live' : ''}`} onClick={() => onOpen(match)}>
+      <StatusBlock match={match} />
+      <span className={`card-team ${homeWin ? 'winner' : ''}`}>
+        <Crest team={match.home} size={28} />
+        <span className="card-team-name">{match.home.name}</span>
       </span>
-      <span className="scores">
-        <span className={homeWin ? 'score winner' : 'score'}>{match.homeGoals ?? '-'}</span>
-        <span className={awayWin ? 'score winner' : 'score'}>{match.awayGoals ?? '-'}</span>
+      <span className={`card-score ${homeWin ? 'winner' : ''}`}>{started ? match.homeGoals : '–'}</span>
+      <span className="card-dash">–</span>
+      <span className={`card-team ${awayWin ? 'winner' : ''}`}>
+        <Crest team={match.away} size={28} />
+        <span className="card-team-name">{match.away.name}</span>
       </span>
-      <span className="chevron">›</span>
+      <span className={`card-score ${awayWin ? 'winner' : ''}`}>{started ? match.awayGoals : '–'}</span>
     </button>
+  )
+}
+
+const HERO_STATS = [
+  ['possessionPct', 'Penguasaan Bola', '%'],
+  ['totalShots', 'Tembakan', ''],
+  ['shotsOnTarget', 'Tepat Sasaran', ''],
+  ['wonCorners', 'Sepak Pojok', ''],
+]
+
+function pickFeatured(matches) {
+  if (matches.length === 0) return null
+  const live = matches.filter((m) => m.status === 'in')
+  if (live.length > 0) {
+    return [...live].sort((a, b) => (b.homeGoals + b.awayGoals) - (a.homeGoals + a.awayGoals) || new Date(a.date) - new Date(b.date))[0]
+  }
+  const finished = matches.filter((m) => m.status === 'post')
+  if (finished.length > 0) {
+    return [...finished].sort((a, b) => new Date(b.date) - new Date(a.date) || (b.homeGoals + b.awayGoals) - (a.homeGoals + a.awayGoals))[0]
+  }
+  return [...matches].sort((a, b) => new Date(a.date) - new Date(b.date))[0]
+}
+
+function Hero({ match, league, onOpen }) {
+  const [summary, setSummary] = useState(null)
+  const [summaryDone, setSummaryDone] = useState(false)
+  const [ranks, setRanks] = useState({})
+  useEffect(() => {
+    setSummary(null)
+    setSummaryDone(false)
+    setRanks({})
+    if (!match) return
+    let cancelled = false
+    if (match.status !== 'pre') {
+      fetchSummary(match.leagueId, match.id, match.home.id)
+        .then((data) => { if (!cancelled) { setSummary(data); setSummaryDone(true) } })
+        .catch(() => { if (!cancelled) setSummaryDone(true) })
+    }
+    fetchStandings(match.leagueId)
+      .then((groups) => {
+        if (cancelled) return
+        const found = {}
+        for (const group of groups) {
+          for (const row of group.rows) {
+            if (row.name === match.home.name) found.home = row.rank
+            if (row.name === match.away.name) found.away = row.rank
+          }
+        }
+        setRanks(found)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [match?.id, match?.status, match?.homeGoals, match?.awayGoals])
+  if (!match) return null
+  const started = match.status !== 'pre'
+  const scorers = (side) => match.events.filter((e) => e.type === 'goal' && e.side === side)
+  const strip = HERO_STATS
+    .map(([key, label, suffix]) => {
+      const stat = summary?.stats.find((s) => s.key === key)
+      return stat ? { label, suffix, values: stat.values } : null
+    })
+    .filter(Boolean)
+  return (
+    <section className="hero">
+      <div className="hero-top">
+        <span className="hero-league">
+          <LeagueMark league={league} matches={[match]} size={26} />
+          {league.name}
+        </span>
+        {match.venue && <span className="hero-venue">⌖ {match.venue}</span>}
+        <span className="hero-tag">
+          {match.status === 'in' ? 'Pertandingan Unggulan' : match.status === 'post' ? 'Hasil Terakhir' : 'Pertandingan Berikutnya'}
+        </span>
+      </div>
+      <div className="hero-main">
+        <div className="hero-team">
+          <Crest team={match.home} size={92} />
+          <h2>{match.home.name}</h2>
+          {ranks.home ? <span className="hero-rank">Peringkat {ranks.home}</span> : <span className="hero-rank">{match.home.short}</span>}
+          <ul className="hero-scorers">
+            {scorers('home').map((e, i) => <li key={i}>{e.player} <span>{e.minute}</span></li>)}
+          </ul>
+        </div>
+        <div className="hero-center">
+          {match.status === 'in' && (
+            <span className="live-badge"><span className="live-dot" /> LIVE <strong>{match.statusName === 'STATUS_HALFTIME' ? 'HT' : match.clock}</strong></span>
+          )}
+          {match.status === 'post' && <span className="ft-badge">SELESAI · FT</span>}
+          {match.status === 'pre' && <span className="kickoff-badge">KICK-OFF {match.kickoffWib} WIB</span>}
+          {started ? (
+            <div className="hero-score">{match.homeGoals}<span className="hero-dash" />{match.awayGoals}</div>
+          ) : (
+            <div className="hero-score vs">VS</div>
+          )}
+          <span className="hero-sub">
+            {match.status === 'in'
+              ? match.statusName === 'STATUS_HALFTIME' ? 'Jeda Babak Pertama' : 'Sedang Berlangsung'
+              : match.status === 'post' ? match.kickoffFull + ' WIB' : match.kickoffFull + ' WIB'}
+          </span>
+        </div>
+        <div className="hero-team">
+          <Crest team={match.away} size={92} />
+          <h2>{match.away.name}</h2>
+          {ranks.away ? <span className="hero-rank">Peringkat {ranks.away}</span> : <span className="hero-rank">{match.away.short}</span>}
+          <ul className="hero-scorers">
+            {scorers('away').map((e, i) => <li key={i}>{e.player} <span>{e.minute}</span></li>)}
+          </ul>
+        </div>
+      </div>
+      <div className="hero-strip">
+        {strip.length > 0 ? strip.map((stat) => (
+          <div key={stat.label} className="hero-stat">
+            <small>{stat.label}</small>
+            <strong>{stat.values[0]}{stat.suffix}<span>–</span>{stat.values[1]}{stat.suffix}</strong>
+            {stat.suffix === '%' && (
+              <span className="possession-bar"><span style={{ width: `${stat.values[0]}%` }} /></span>
+            )}
+          </div>
+        )) : (
+          <div className="hero-stat wide">
+            <small>{match.status === 'pre' ? 'Jadwal Pertandingan' : 'Statistik Pertandingan'}</small>
+            <strong className="hero-stat-text">
+              {match.status === 'pre' ? `${match.kickoffFull} WIB` : summaryDone ? 'Statistik tidak tersedia untuk pertandingan ini' : 'Memuat statistik asli…'}
+            </strong>
+          </div>
+        )}
+        <button className="hero-cta" onClick={() => onOpen(match)}>Detail Pertandingan ›</button>
+      </div>
+    </section>
   )
 }
 
@@ -103,12 +254,12 @@ function MatchDetail({ match, league, onClose }) {
         <div className="detail-league">{league.flag} {league.name} · {league.country}</div>
         <div className="detail-head">
           <div className="detail-team">
-            <Crest team={match.home} size={54} />
+            <Crest team={match.home} size={64} />
             <span>{match.home.name}</span>
             <small>{scorers('home').map((e) => `${e.player} ${e.minute}`).join(', ')}</small>
           </div>
           <div className="detail-score">
-            <strong>{match.homeGoals ?? '-'} : {match.awayGoals ?? '-'}</strong>
+            <strong>{match.homeGoals ?? '-'}<span>–</span>{match.awayGoals ?? '-'}</strong>
             <span className={match.status === 'in' ? 'live-text' : ''}>
               {match.status === 'in'
                 ? `● Live ${match.statusName === 'STATUS_HALFTIME' ? 'HT' : match.clock}`
@@ -116,7 +267,7 @@ function MatchDetail({ match, league, onClose }) {
             </span>
           </div>
           <div className="detail-team">
-            <Crest team={match.away} size={54} />
+            <Crest team={match.away} size={64} />
             <span>{match.away.name}</span>
             <small>{scorers('away').map((e) => `${e.player} ${e.minute}`).join(', ')}</small>
           </div>
@@ -198,7 +349,7 @@ function Standings({ league }) {
     return () => { cancelled = true }
   }, [league])
   return (
-    <section className="card">
+    <section className="card standings-card">
       <div className="card-head">
         <h2>{league.flag} Klasemen {league.name}</h2>
         <span className="source-badge">Data ESPN</span>
@@ -291,20 +442,39 @@ export default function App() {
     return true
   }), [matches, leagueFilter, query])
 
+  const featured = useMemo(() => pickFeatured(visible), [visible])
+  const featuredLeague = featured ? LEAGUES.find((l) => l.id === featured.leagueId) : null
   const selected = matches.find((m) => m.id === selectedId)
   const selectedLeague = selected ? LEAGUES.find((l) => l.id === selected.leagueId) : null
   const dateLabel = new Date(Date.now() + offset * 86400000).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' })
+  const goDate = (next) => { setOffset(next); setSelectedId(null) }
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand"><span className="brand-ball">⚽</span> Skor<span>Live</span></div>
-        <div className="search">
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari tim…" />
-        </div>
-        <div className="refresh-info">
-          <span className="live-dot" /> {liveCount} live
-          {lastRefresh && <> · diperbarui {lastRefresh.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</>}
+        <div className="brand">Skor<span>Live</span></div>
+        <nav className="main-nav">
+          <button className={view === 'pertandingan' && leagueFilter !== 'live' ? 'nav-link active' : 'nav-link'} onClick={() => { setView('pertandingan'); setLeagueFilter('semua') }}>Skor Langsung</button>
+          <button className={view === 'pertandingan' && leagueFilter === 'live' ? 'nav-link active' : 'nav-link'} onClick={() => { setView('pertandingan'); setLeagueFilter('live') }}>Live</button>
+          <button className={view === 'klasemen' ? 'nav-link active' : 'nav-link'} onClick={() => setView('klasemen')}>Klasemen</button>
+        </nav>
+        <div className="header-right">
+          <div className="date-pills">
+            <button className="pill-arrow" onClick={() => goDate(offset - 1)} aria-label="Hari sebelumnya">‹</button>
+            {[offset - 1, offset, offset + 1].map((value) => (
+              <button key={value} className={value === offset ? 'date-pill active' : 'date-pill'} onClick={() => goDate(value)}>
+                {pillLabel(value)}
+              </button>
+            ))}
+            <button className="pill-arrow" onClick={() => goDate(offset + 1)} aria-label="Hari berikutnya">›</button>
+          </div>
+          <div className="search">
+            <span className="search-icon">⌕</span>
+            <input value={query} onChange={(e) => { setQuery(e.target.value); setView('pertandingan') }} placeholder="Cari tim…" />
+          </div>
+          <button className="live-count" onClick={() => { setView('pertandingan'); setLeagueFilter('live') }}>
+            <span className="live-dot" /> {liveCount} LIVE
+          </button>
         </div>
       </header>
 
@@ -319,66 +489,84 @@ export default function App() {
         <div className="warn-banner">Sebagian liga gagal dimuat: {failedLeagues.join(', ')}.</div>
       )}
 
-      <nav className="tabs">
-        <button className={view === 'pertandingan' ? 'tab active' : 'tab'} onClick={() => setView('pertandingan')}>Pertandingan</button>
-        <button className={view === 'klasemen' ? 'tab active' : 'tab'} onClick={() => setView('klasemen')}>Klasemen</button>
-      </nav>
-
-      {view === 'pertandingan' ? (
-        <>
-          <div className="date-nav">
-            <button onClick={() => { setOffset(offset - 1); setSelectedId(null) }}>‹ Kemarin</button>
-            <div className="date-center">
-              <strong>{offset === 0 ? 'Hari Ini' : offset === -1 ? 'Kemarin' : offset === 1 ? 'Besok' : dateLabel}</strong>
-              <small>{dateLabel}</small>
+      <main className="page">
+        {view === 'pertandingan' ? (
+          <>
+            <div className="page-head">
+              <h1>{offset === 0 ? 'Pertandingan Hari Ini' : `Pertandingan ${pillLabel(offset)}`}</h1>
+              <span className="page-date">
+                {dateLabel}
+                {lastRefresh && <> · diperbarui {lastRefresh.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} WIB</>}
+              </span>
             </div>
-            <button onClick={() => { setOffset(offset + 1); setSelectedId(null) }}>Besok ›</button>
-            {offset !== 0 && <button className="today-btn" onClick={() => { setOffset(0); setSelectedId(null) }}>Kembali ke Hari Ini</button>}
-          </div>
 
-          <div className="chips">
-            <button className={leagueFilter === 'semua' ? 'chip active' : 'chip'} onClick={() => setLeagueFilter('semua')}>Semua Liga</button>
-            <button className={leagueFilter === 'live' ? 'chip active live-chip' : 'chip live-chip'} onClick={() => setLeagueFilter('live')}>● Live ({liveCount})</button>
-            {LEAGUES.map((league) => (
-              <button key={league.id} className={leagueFilter === league.id ? 'chip active' : 'chip'} onClick={() => setLeagueFilter(league.id)}>
-                {league.flag} {league.name}
-              </button>
-            ))}
-          </div>
+            {loadState === 'loading' && <p className="empty big">Memuat pertandingan…</p>}
+            {loadState !== 'loading' && featured && (
+              <Hero match={featured} league={featuredLeague} onOpen={(m) => setSelectedId(m.id)} />
+            )}
 
-          {loadState === 'loading' && <p className="empty big">Memuat pertandingan…</p>}
-          {loadState !== 'loading' && LEAGUES.filter((league) => visible.some((m) => m.leagueId === league.id)).map((league) => (
-            <section key={league.id} className="card league-card">
-              <div className="card-head">
-                <h2>{league.flag} {league.name}</h2>
-                <span className="country">{league.country}</span>
-              </div>
-              {visible.filter((m) => m.leagueId === league.id).map((match) => (
-                <MatchRow key={match.id} match={match} onOpen={(m) => setSelectedId(m.id)} />
+            <div className="chips">
+              <button className={leagueFilter === 'semua' ? 'chip active' : 'chip'} onClick={() => setLeagueFilter('semua')}>Semua Liga</button>
+              <button className={leagueFilter === 'live' ? 'chip active live-chip' : 'chip live-chip'} onClick={() => setLeagueFilter('live')}>● Live ({liveCount})</button>
+              {LEAGUES.map((league) => (
+                <button key={league.id} className={leagueFilter === league.id ? 'chip active' : 'chip'} onClick={() => setLeagueFilter(league.id)}>
+                  {league.flag} {league.name}
+                </button>
               ))}
-            </section>
-          ))}
-          {loadState === 'ok' && visible.length === 0 && (
-            <p className="empty big">
-              {leagueFilter === 'live' ? 'Tidak ada pertandingan live saat ini.' : 'Tidak ada pertandingan pada tanggal ini.'}
-            </p>
-          )}
-        </>
-      ) : (
-        <>
-          <div className="chips">
-            {LEAGUES.map((league) => (
-              <button key={league.id} className={standingsLeague.id === league.id ? 'chip active' : 'chip'} onClick={() => setStandingsLeague(league)}>
-                {league.flag} {league.name}
-              </button>
-            ))}
-          </div>
-          <Standings league={standingsLeague} />
-        </>
-      )}
+            </div>
+
+            <div className="league-grid">
+              {loadState !== 'loading' && LEAGUES.filter((league) => visible.some((m) => m.leagueId === league.id)).map((league) => {
+                const leagueMatches = visible.filter((m) => m.leagueId === league.id)
+                const leagueLive = leagueMatches.filter((m) => m.status === 'in').length
+                return (
+                  <section key={league.id} className="league-column">
+                    <div className="league-head">
+                      <LeagueMark league={league} matches={leagueMatches} />
+                      <div className="league-title">
+                        <h2>{league.name}</h2>
+                        <small>{league.country}</small>
+                      </div>
+                      {leagueLive > 0 && <span className="league-live-badge"><span className="live-dot" /> {leagueLive} LIVE</span>}
+                      <button className="view-all" onClick={() => setLeagueFilter(league.id)}>Lihat semua ›</button>
+                    </div>
+                    <div className="match-list">
+                      {leagueMatches.map((match) => (
+                        <MatchCard key={match.id} match={match} onOpen={(m) => setSelectedId(m.id)} />
+                      ))}
+                    </div>
+                  </section>
+                )
+              })}
+            </div>
+            {loadState === 'ok' && visible.length === 0 && (
+              <p className="empty big">
+                {leagueFilter === 'live' ? 'Tidak ada pertandingan live saat ini.' : 'Tidak ada pertandingan pada tanggal ini.'}
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="page-head">
+              <h1>Klasemen Liga</h1>
+              <span className="page-date">Posisi dan poin asli dari ESPN</span>
+            </div>
+            <div className="chips">
+              {LEAGUES.map((league) => (
+                <button key={league.id} className={standingsLeague.id === league.id ? 'chip active' : 'chip'} onClick={() => setStandingsLeague(league)}>
+                  {league.flag} {league.name}
+                </button>
+              ))}
+            </div>
+            <Standings league={standingsLeague} />
+          </>
+        )}
+      </main>
 
       <footer>
-        SkorLive — skor, jadwal, dan klasemen asli dari API publik ESPN (tidak resmi), diperbarui otomatis tiap 45 detik. Jam kick-off dalam WIB.
+        <span>© SkorLive — Skor Langsung. Data Asli.</span>
+        <span className="footer-leagues">Premier League · La Liga · Serie A · Bundesliga · Ligue 1 · Liga Champions · Liga Europa · Super League</span>
+        <span>Skor, jadwal, dan klasemen asli dari API publik ESPN (tidak resmi), diperbarui tiap 45 detik. Jam kick-off WIB. <span className="live-dot" /></span>
       </footer>
 
       <MatchDetail match={selected} league={selectedLeague} onClose={() => setSelectedId(null)} />

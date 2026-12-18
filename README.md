@@ -1,7 +1,9 @@
 # SkorLive — Live Score
 
-An AiScore-style football live-score web app built with React + Vite. Dark navy
-theme, green live accents, Indonesian UI labels, and real match data.
+A broadcast-TV-style football live-score web app built with React + Vite.
+Near-black theme with a neon green accent, bold condensed typography, a
+featured-match hero with a real stats strip, league columns of match cards,
+Indonesian UI labels, and real match data.
 
 ## Features
 

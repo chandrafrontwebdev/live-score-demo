@@ -37,7 +37,7 @@ function eventType(text) {
   return null
 }
 
-function mapEvent(event, leagueId) {
+function mapEvent(event, leagueId, leagueLogo) {
   const competition = event.competitions?.[0] || {}
   const competitors = competition.competitors || []
   const home = competitors.find((c) => c.homeAway === 'home') || competitors[0] || {}
@@ -49,6 +49,7 @@ function mapEvent(event, leagueId) {
   return {
     id: event.id,
     leagueId,
+    leagueLogo: leagueLogo || null,
     date: event.date,
     kickoffWib: kickoff.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }),
     kickoffFull: kickoff.toLocaleString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }),
@@ -75,7 +76,8 @@ function mapEvent(event, leagueId) {
 
 export async function fetchLeagueMatches(leagueId, yyyymmdd) {
   const data = await getJson(`${SITE}/${leagueId}/scoreboard?dates=${yyyymmdd}&limit=100`)
-  return (data.events || []).map((event) => mapEvent(event, leagueId))
+  const leagueLogo = data.leagues?.[0]?.logos?.[0]?.href || null
+  return (data.events || []).map((event) => mapEvent(event, leagueId, leagueLogo))
 }
 
 export async function fetchAllMatches(yyyymmdd) {
@@ -140,7 +142,7 @@ export async function fetchSummary(leagueId, eventId, homeId) {
     const home = parseFloat(statValue(homeStats, key))
     const away = parseFloat(statValue(awayStats, key))
     if (Number.isNaN(home) || Number.isNaN(away)) return null
-    return { label, values: [home, away] }
+    return { key, label, values: [home, away] }
   }).filter(Boolean)
   const events = (data.keyEvents || []).map((event) => {
     const type = eventType(event.type?.text || '')
