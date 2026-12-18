@@ -496,7 +496,7 @@ export default function App() {
               <h1>{offset === 0 ? 'Pertandingan Hari Ini' : `Pertandingan ${pillLabel(offset)}`}</h1>
               <span className="page-date">
                 {dateLabel}
-                {lastRefresh && <> · diperbarui {lastRefresh.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} WIB</>}
+                {lastRefresh && <> · diperbarui {lastRefresh.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Jakarta' })} WIB</>}
               </span>
             </div>
 
